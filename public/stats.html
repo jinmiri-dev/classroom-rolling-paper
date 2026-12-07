@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이용 현황 · 교실 롤링페이퍼</title>
+<link rel="stylesheet" href="./vendor/gaegu/400.css">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body class="plain">
+<main class="page stack">
+  <p><a href="./">교실 롤링페이퍼로 돌아가기</a></p>
+  <h1 class="chalk-title">이용 현황</h1>
+  <p class="lead">누구나 볼 수 있는 숫자입니다. 이름이나 글 내용은 세지 않고 횟수만 셉니다.</p>
+
+  <section class="stack" aria-labelledby="total-title">
+    <h2 id="total-title">지금까지</h2>
+    <div class="cards" id="cards"><p class="hint">불러오는 중...</p></div>
+  </section>
+
+  <section class="stack" aria-labelledby="daily-title">
+    <h2 id="daily-title">최근 14일</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">날짜</th><th scope="col">새 교실</th><th scope="col">방문 기기</th><th scope="col">입장</th><th scope="col">칠판 글과 그림</th><th scope="col">칠판 저장</th><th scope="col">사진 저장</th></tr></thead>
+        <tbody id="days"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="stack">
+    <h2>숫자 읽는 법</h2>
+    <p class="hint">방문 기기는 브라우저에 저장한 무작위 값을 기준으로 셉니다. 같은 사람이 휴대폰과 컴퓨터로 들어오면 둘로 세고, 브라우저 저장 공간을 지우면 새 기기로 셉니다. 그래서 실제 사람 수와 다를 수 있습니다. 입장은 교실에 들어온 횟수이고, 같은 사람이 여러 번 들어오면 여러 번 셉니다. 날짜는 한국 시간 기준입니다.</p>
+  </section>
+</main>
+<script type="module">
+const LABELS = [
+  ['rooms', '만들어진 교실'],
+  ['devices', '방문 기기'],
+  ['joins', '입장 횟수'],
+  ['notes', '칠판 글과 그림'],
+  ['saves', '칠판 저장'],
+  ['photos', '사진 저장'],
+];
+const fmt = (n) => Number(n || 0).toLocaleString('ko-KR');
+try {
+  const res = await fetch('./api/stats');
+  if (!res.ok) throw new Error(String(res.status));
+  const data = await res.json();
+  const cards = document.getElementById('cards');
+  cards.textContent = '';
+  for (const [k, label] of LABELS) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    const num = document.createElement('div');
+    num.className = 'num';
+    num.textContent = fmt(data.totals[k]);
+    const lab = document.createElement('div');
+    lab.className = 'label';
+    lab.textContent = label;
+    card.append(num, lab);
+    cards.append(card);
+  }
+  const body = document.getElementById('days');
+  if (!data.days.length) {
+    const tr = body.insertRow();
+    const td = tr.insertCell();
+    td.colSpan = 7;
+    td.textContent = '아직 기록이 없습니다.';
+  }
+  for (const d of data.days) {
+    const tr = body.insertRow();
+    for (const v of [d.day, d.rooms, d.daily_devices, d.joins, d.notes, d.saves, d.photos]) {
+      tr.insertCell().textContent = typeof v === 'string' ? v : fmt(v);
+    }
+  }
+} catch {
+  document.getElementById('cards').textContent = '숫자를 불러오지 못했습니다. 잠시 뒤에 다시 열어 주세요.';
+}
+</script>
+</body>
+</html>

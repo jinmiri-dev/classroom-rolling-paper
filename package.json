@@ -1,0 +1,19 @@
+{
+  "name": "gyosil",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "링크 하나로 반 친구들이 모여 칠판에 한마디씩 남기는 3D 교실 롤링페이퍼",
+  "scripts": {
+    "vendor": "node tools/vendor.mjs",
+    "dev": "wrangler dev --port 8787",
+    "test": "node --test",
+    "sim": "node tools/sim.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@fontsource/gaegu": "^5.0.0",
+    "three": "^0.180.0",
+    "wrangler": "^4.0.0"
+  }
+}

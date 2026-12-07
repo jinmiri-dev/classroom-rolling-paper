@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "gyosil",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-10-01",
+  "send_metrics": false,
+  // public 폴더의 화면 파일은 Cloudflare가 직접 내려 준다. 맞는 파일이 없는 /api 요청만 worker.js로 온다.
+  "assets": { "directory": "./public" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOM", "class_name": "Room" },
+      { "name": "STATS", "class_name": "Stats" }
+    ]
+  },
+  // 무료 요금제는 SQLite 방식의 Durable Object만 쓸 수 있다.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Stats"] }]
+}

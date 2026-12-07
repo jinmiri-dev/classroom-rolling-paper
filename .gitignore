@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.log
+~$*
+
+# 공개 저장소에 올리지 않는 것: 개인 계획서와 로컬 도구 설정
+*.docx
+.claude/
