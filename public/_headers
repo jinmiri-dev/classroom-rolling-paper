@@ -1,0 +1,9 @@
+# 모든 화면 파일에 붙는 보안 헤더. index.html이나 stats.html 안의 <script> 내용을 고치면
+# script-src의 sha256 값도 다시 계산해야 한다(npm test가 알려 준다).
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-47SYuv52ST9yQ76ncm8OHvWn4zem0EXrZt9l4WuC2XY=' 'sha256-pvsa/i1SZh4LTGosqOGTSPU60KlBicWuXPnj92A+OXU='; style-src 'self'; img-src 'self' data: blob: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com; connect-src 'self' wss: ws://localhost:*; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'

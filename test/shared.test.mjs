@@ -141,5 +141,6 @@ test('cleanFace: 획 수가 한도를 넘으면 받지 않고, 가장 큰 얼굴
     look: { ...cleanLook({}), customFace: true }, face,
     x: 5.19, z: 5.59, ry: Math.PI, vx: -1.23, vz: 1.23, run: true, a: 'dance4', seat: 29, say: '가'.repeat(80),
   };
-  assert.ok(serialize(me).length < 14000, `첨부 크기 ${serialize(me).length}`);
+  // 실제 서버(workerd)가 잰 크기는 여기서 잰 것보다 약 1.3배 컸다(13,704 → 17,855). 그만큼 여유를 둔다.
+  assert.ok(serialize(me).length * 1.35 < 16384, `첨부 크기 ${serialize(me).length}`);
 });

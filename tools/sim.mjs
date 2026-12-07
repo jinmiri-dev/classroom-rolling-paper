@@ -249,6 +249,45 @@ check(stats?.totals?.rooms >= 1 && stats.totals.joins >= N && stats.totals.notes
 check(stats?.days?.[0]?.daily_devices >= N, '오늘 방문 기기 수가 집계된다');
 console.log('통계:', JSON.stringify(stats.totals));
 
+// 8. 남용 막기
+// 입장하지 않고 연결만 열어 둔 자리로는 교실을 막을 수 없다.
+const rawOpen = (roomCode) => new Promise((resolve) => {
+  const ws = new WebSocket(`${WS_BASE}/api/rooms/${roomCode}/ws`);
+  const o = { ws, opened: false, closed: false, code: 0 };
+  ws.onopen = () => { o.opened = true; resolve(o); };
+  ws.onclose = (e) => { o.closed = true; o.code = e.code; resolve(o); };
+  ws.onerror = () => resolve(o);
+});
+// 서버가 끊은 연결은 닫는 중(2)이나 닫힘(3) 상태가 된다. 개발 서버에서는 닫힘 알림까지 오지 않을 때가 있어 상태로 본다.
+const gone = (o) => o.ws.readyState >= 2;
+const quiet = (await api('/api/rooms', { method: 'POST', body: '{}' })).body;
+const idle = [];
+for (let i = 0; i < 60; i++) idle.push(await rawOpen(quiet.code));
+check(idle.every((o) => o.opened), '빈 연결 60개를 열어도 서버는 받아 준다');
+await sleep(300);
+check(idle.filter((o) => !gone(o)).length <= 50 && gone(idle[0]) && !gone(idle[59]), '자리가 차면 입장하지 않은 연결 중 오래된 것부터 끊긴다');
+const real = new Client(quiet.code, '진짜 학생');
+await real.ready;
+check(await until(() => !!real.me), '빈 연결이 가득해도 진짜 학생은 들어올 수 있다');
+const noisy = await rawOpen(quiet.code);
+for (let i = 0; i < 25; i++) noisy.ws.send(JSON.stringify({ t: 'say', text: '입장 안 하고 말하기' }));
+check(await until(() => gone(noisy)), '입장하지 않고 다른 메시지만 계속 보내면 연결이 끊긴다');
+const slow = await rawOpen(quiet.code);
+await sleep(16000);
+const poke = await rawOpen(quiet.code);
+check(await until(() => gone(slow)) && !gone(poke), '15초 안에 입장하지 않은 연결은 다음 접속 때 정리된다');
+check(!!real.me && !real.closed, '정리되는 동안 입장한 사람의 연결은 그대로다');
+for (const o of [...idle, noisy, slow, poke]) try { o.ws.close(); } catch { /* 이미 닫힘 */ }
+real.ws.close();
+
+// 같은 곳에서 교실을 연달아 만들면 막힌다. (x-test-ip는 로컬 개발 서버에서만 통하는 시험용 값이다)
+const testIp = { 'x-test-ip': `sim-${randomBytes(6).toString('hex')}` };
+const burst = [];
+for (let i = 0; i < 11; i++) burst.push((await api('/api/rooms', { method: 'POST', body: '{}', headers: testIp })).status);
+check(burst.slice(0, 10).every((x) => x === 200) && burst[10] === 429, '한곳에서 10분 안에 교실은 10개까지만 만들 수 있다');
+check((await api('/api/rooms', { method: 'POST', body: '{}', headers: { 'x-test-ip': `sim-${randomBytes(6).toString('hex')}` } })).status === 200, '다른 곳에서는 그대로 만들 수 있다');
+check((await api('/api/rooms', { method: 'POST', body: JSON.stringify({ name: 'x'.repeat(5000) }) })).body?.name === '우리 반', '너무 긴 요청 본문은 읽지 않고 기본 이름으로 만든다');
+
 for (const c of all) try { c.ws.close(); } catch { /* 이미 닫힘 */ }
 await sleep(300);
 console.log(failed ? `\n실패 ${failed}건` : '\n모두 통과');

@@ -9,12 +9,17 @@ import {
 const ROOM_TTL_MS = 30 * 24 * 3600 * 1000; // 마지막 입장 뒤 30일이 지나면 방을 지운다
 const KICK_MS = 10 * 60 * 1000; // 내보낸 사람은 10분 동안 다시 못 들어온다
 const TV_MAX_MS = 12 * 3600 * 1000; // 틀어 둔 영상은 12시간이 지나면 꺼진 것으로 본다
+const JOIN_WAIT_MS = 15 * 1000; // 연결하고 이 시간 안에 입장하지 않으면 자리를 비운다
+const SOCKETS_MAX = LIMITS.MAX_PLAYERS + 10; // 방 하나가 받는 연결 수. 입장한 사람과 입장을 기다리는 연결을 합친 수다
+const STRAY_MAX = 20; // 입장 전에 보낸 엉뚱한 메시지가 이만큼 쌓이면 끊는다
+const ROOMS_PER_10MIN = 10; // 한곳(IP)에서 만들 수 있는 교실 수
+const ROOMS_PER_DAY = 40;
 const STAT_KEYS = ['rooms', 'joins', 'devices', 'daily_devices', 'notes', 'saves', 'photos'];
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
   });
 
 async function sha256(text) {
@@ -39,11 +44,17 @@ export default {
 
     if (parts[1] === 'rooms') {
       if (parts.length === 2 && request.method === 'POST') {
+        // 한곳에서 교실을 마구 만들지 못하게 한다. 주소는 해시로만, 하루 동안만 기억한다.
+        // 로컬 개발 서버에서는 x-test-ip를 준 요청만 센다(통합 테스트용). 실제 서버에서는 이 값을 보지 않는다.
+        const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+        const ip = local ? request.headers.get('x-test-ip') : request.headers.get('cf-connecting-ip') || 'unknown';
+        if (ip && !(await statsOf(env).allowRoom((await sha256(`room:${ip}`)).slice(0, 16)))) return json({ error: 'slow_down' }, 429);
+
         let body = {};
-        try {
-          const text = await request.text();
-          if (text.length < 2000) body = JSON.parse(text);
-        } catch { /* 이름 없이 만든다 */ }
+        const size = Number(request.headers.get('content-length'));
+        if (size > 0 && size < 2000) {
+          try { body = JSON.parse(await request.text()); } catch { /* 이름 없이 만든다 */ }
+        }
         const name = cleanText(body?.name, LIMITS.ROOM_NAME) || '우리 반';
         for (let i = 0; i < 5; i++) {
           const code = makeRoomCode();
@@ -97,6 +108,7 @@ export class Room extends DurableObject {
     this.sql = ctx.storage.sql;
     this.meta = null; // { name, host(방장 열쇠의 해시), created, bans: { au: 풀리는 시각 } }
     this.rate = new WeakMap();
+    this.stray = new WeakMap();
     // 'ping'에는 방을 깨우지 않고 바로 'pong'으로 답한다.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(async () => {
@@ -130,10 +142,31 @@ export class Room extends DurableObject {
 
   async fetch() {
     if (!this.meta) return new Response('gone', { status: 404 });
-    if (this.ctx.getWebSockets().length >= LIMITS.MAX_PLAYERS + 10) return new Response('full', { status: 503 });
+    // 연결만 열어 두고 입장하지 않는 자리가 교실을 막지 못하게 한다.
+    // 오래 기다린 연결은 끊는다. 그래도 자리가 없으면 입장을 기다리는 연결 중 먼저 온 것을 끊어 새 연결에 자리를 내준다.
+    // (반 전체가 한꺼번에 들어올 때 멀쩡한 연결을 끊지 않도록, 자리가 찼을 때만 끊는다.)
+    const now = Date.now();
+    const waiting = [];
+    let joined = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a && a.cid) joined++;
+      else if (!a || now - a.t0 > JOIN_WAIT_MS) this.drop(ws);
+      else waiting.push([a.t0, ws]);
+    }
+    waiting.sort((x, y) => x[0] - y[0]);
+    while (waiting.length && joined + waiting.length >= SOCKETS_MAX) this.drop(waiting.shift()[1]);
+    if (joined + waiting.length >= SOCKETS_MAX) return new Response('full', { status: 503 });
+
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]); // 쉬는 동안 방이 잠들 수 있는 방식(Hibernation)
+    pair[1].serializeAttachment({ t0: now });
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /** 입장하지 않은 연결을 끊는다. */
+  drop(ws) {
+    try { ws.serializeAttachment(null); ws.close(4003, 'idle'); } catch { /* 이미 끊긴 연결 */ }
   }
 
   async alarm() {
@@ -266,7 +299,10 @@ export class Room extends DurableObject {
 
     const me = ws.deserializeAttachment();
     if (!me || !me.cid) {
-      if (m.t === 'join') await this.onJoin(ws, m);
+      if (m.t === 'join') return this.onJoin(ws, m);
+      const n = (this.stray.get(ws) ?? 0) + 1;
+      this.stray.set(ws, n);
+      if (n > STRAY_MAX) this.drop(ws);
       return;
     }
     if (!this.allow(ws)) return;
@@ -514,7 +550,21 @@ export class Stats extends DurableObject {
       CREATE TABLE IF NOT EXISTS counts (day TEXT NOT NULL, k TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, k));
       CREATE TABLE IF NOT EXISTS devices (h TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS seen (day TEXT NOT NULL, h TEXT NOT NULL, PRIMARY KEY (day, h));
+      CREATE TABLE IF NOT EXISTS makers (h TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS makers_h ON makers (h, at);
     `);
+  }
+
+  /** 교실을 만들어도 되는지. 한곳에서 10분에 10개, 하루에 40개까지 허락하고 만든 시각을 적어 둔다. */
+  allowRoom(h) {
+    if (typeof h !== 'string' || h.length > 64) return false;
+    const now = Date.now();
+    this.sql.exec('DELETE FROM makers WHERE at < ?', now - 24 * 3600 * 1000);
+    const day = this.sql.exec('SELECT COUNT(*) AS n FROM makers WHERE h = ?', h).one().n;
+    const recent = this.sql.exec('SELECT COUNT(*) AS n FROM makers WHERE h = ? AND at > ?', h, now - 10 * 60 * 1000).one().n;
+    if (day >= ROOMS_PER_DAY || recent >= ROOMS_PER_10MIN) return false;
+    this.sql.exec('INSERT INTO makers (h, at) VALUES (?, ?)', h, now);
+    return true;
   }
 
   bump(k, n = 1) {

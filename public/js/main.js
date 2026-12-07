@@ -11,6 +11,11 @@ import { Board, BoardEditor } from './board.js';
 import { setupThings } from './things.js';
 import { createSound } from './sound.js';
 
+// http로 들어오면 https로 옮긴다. 암호화되지 않은 연결로 방장 열쇠가 나가지 않게 하려는 것이다. (내 컴퓨터에서 돌릴 때는 예외)
+if (location.protocol === 'http:' && !/^(localhost|127[.]0[.]0[.]1)$/.test(location.hostname)) {
+  location.replace('https://' + location.host + location.pathname + location.search);
+}
+
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const store = {
@@ -144,6 +149,7 @@ $('create-form').addEventListener('submit', async (e) => {
   btn.disabled = true;
   try {
     const res = await fetch('./api/rooms', { method: 'POST', body: JSON.stringify({ name: $('room-name').value }) });
+    if (res.status === 429) return toast('교실을 너무 많이 만들었어요. 10분쯤 뒤에 다시 해 주세요.');
     if (!res.ok) throw new Error(String(res.status));
     const data = await res.json();
     roomCode = data.code;
