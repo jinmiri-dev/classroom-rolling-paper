@@ -58,6 +58,10 @@ npx wrangler login
 npm run deploy
 ```
 
+## 라이선스
+
+이 저장소의 코드는 MIT License를 따릅니다. 전문은 `LICENSE` 파일에 있습니다. 아래 라이브러리와 글꼴은 각자의 라이선스를 따릅니다.
+
 ## 가져다 쓴 것
 
 - [three.js](https://threejs.org) MIT License. 사본은 `public/vendor/three.LICENSE.txt`에 있습니다.
